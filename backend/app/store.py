@@ -17,7 +17,9 @@ class Store:
         }
 
     def module_names(self) -> list[str]:
-        return sorted(self._tables)
+        # 下划线前缀的表是跨模块核对的内部台账（待核联/更正/核对版本/分卷），
+        # 不计入 20 个业务模块。
+        return sorted(name for name in self._tables if not name.startswith("_"))
 
     def rows(self, module: str) -> list[dict[str, Any]]:
         return self._tables.setdefault(module, [])

@@ -6,6 +6,15 @@
         <p class="page-desc">{{ meta.desc }}</p>
       </div>
       <div class="page-actions">
+        <button
+          v-if="meta.key === 'funding'"
+          class="btn"
+          data-testid="funding-review-entry"
+          type="button"
+          @click="goFundingReview"
+        >
+          拨付差错待核联 · 资金复核与分卷
+        </button>
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
@@ -51,6 +60,15 @@
           <td>{{ row.status }}</td>
           <td class="row-actions">
             <button
+              v-if="meta.key === 'report'"
+              class="link"
+              type="button"
+              :data-testid="`report-summary-${row.id}`"
+              @click="goReportSummary(Number(row.id))"
+            >
+              汇总核对
+            </button>
+            <button
               v-for="action in meta.actions"
               :key="action"
               class="link"
@@ -95,6 +113,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
 import {
   createEntry,
@@ -106,6 +125,7 @@ import {
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
+const router = useRouter()
 const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
@@ -133,6 +153,14 @@ const statusSummary = computed(() =>
 function resetFilters() {
   filters.value = {}
   void reload()
+}
+
+function goFundingReview() {
+  void router.push('/funding-review')
+}
+
+function goReportSummary(reportId: number) {
+  void router.push(`/report/${reportId}/funding`)
 }
 
 async function exportRows() {

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.funding_reconcile import funding_reconcile
 from app.store import store
 
 
@@ -126,8 +127,12 @@ def report_cross_summary(report_id: int) -> tuple[dict[str, Any], str]:
     obs_rows = store.rows("observation")
     disease_rows = store.rows("disease")
     incident_rows = store.rows("incident")
-    funding_rows = store.rows("funding")
-    
+
+    # 资金使用与年度报告共用同一份拨付汇总：
+    # 无法解析的拨付金额进入拨付差错待核联，不再让整个跨模块接口报错，
+    # 有效拨付（如 0.01 万元已核准凭证）始终可读、可合计。
+    funding_block = funding_reconcile.report_block(report)
+
     summary = {
         "report": report,
         "modules_summary": {
@@ -155,17 +160,14 @@ def report_cross_summary(report_id: int) -> tuple[dict[str, Any], str]:
                 "active": sum(1 for r in incident_rows if r.get("status") == "处置中"),
                 "resolved": sum(1 for r in incident_rows if r.get("status") == "已总结"),
             },
-            "funding": {
-                "total": len(funding_rows),
-                "allocated": sum(
-                    float(r.get("拨付金额", 0)) for r in funding_rows
-                    if r.get("status") == "已拨付"
-                ),
-                "pending": sum(1 for r in funding_rows if r.get("pending")),
-            },
+            "funding": funding_block,
         },
     }
-    return summary, f"年度报告「{report.get('报告年份')}」跨模块汇总完成"
+    funding_msg = (
+        f"拨付可核合计 {funding_block['valid_total_text']} 万元，"
+        f"拨付差错待核联 {funding_block['open_slip_count']} 张"
+    )
+    return summary, f"年度报告「{report.get('报告年份')}」跨模块汇总完成（{funding_msg}）"
 
 
 def cross_dashboard() -> dict[str, Any]:

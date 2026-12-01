@@ -77,3 +77,58 @@ npm run dev
 - 每个业务模块的领域逻辑位于 `backend/app/services/`。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 拨付汇总修复：拨付差错待核联 / 同号更正 / 资金分卷
+
+年度报告与资金使用共用同一份拨付汇总（`backend/app/services/funding_reconcile.py`）。
+旧实现直接 `float(拨付金额)`，一笔手写中文金额（如「十二万元」）无法解析就会让
+`/api/cross/report/{id}/summary` 整体报错，其他有效拨付也读不到。修复后：
+
+- 金额统一按**万元小数口径**解析（`backend/app/services/amounts.py`，接受 `12.01`、`12.01万元`、
+  `120,100元`、千分位）；无法解析的金额（中文手写、描述性文本等）不抛错、不按 0 元计入，
+  而是开立一张**拨付差错待核联**（`DH-2026-xxxx`），永久保留原异常原因。
+- 有效凭证继续计入可核合计；未核准的更正只单列「待核拟正金额」，不进合计；
+  核准后的更正小数金额替代原凭证口径，每张凭证最多贡献一个金额，不重复叠加。
+- **同号更正重复提交只记一次**：按更正凭据编号去重（无编号时按同凭证+同金额+同凭据去重），
+  重复请求返回原记录并标记 `duplicate: true`。
+- 每次核对 / 分卷签发 / 报告发布都固化一条**不可变核对版本**（`HC-2026-xxxx`，含当时有效合计、
+  待核原因与实际采用凭证）；已签发分卷固定签发瞬间的取数版本，后到的更正只产生新版本。
+- 坏项未办结时可先签发**仅覆盖已核凭证**的资金分卷（如 0.01 万元独立凭证先供项目组对账），
+  坏项始终保留在资金使用待核联；更正核准并重送后，两笔范围最终核对为 `12.01 + 0.01 = 12.02` 万元。
+- 报告执行「审定发布」时，报告记录写入 `funding_publish_basis`，可查看实际采用的拨付凭证与更正凭据。
+
+主要接口（均返回 `{ ok, message, ... }`）：
+
+```text
+GET  /api/cross/report/{id}/summary          年度报告跨模块汇总（funding 为修复后的拨付汇总）
+GET  /api/cross/report/{id}/funding          报告使用的同一份拨付汇总
+GET  /api/cross/report/{id}/pending-slips   原报告核对发现的待核联（资金使用据此找坏项）
+POST /api/cross/report/{id}/recheck          更正通过后重送核对，生成新版本
+
+GET  /api/funding/reconciliation?scope_ids=1,2   拨付汇总（有效合计/待核联/旧版本）
+POST /api/funding/reconciliation/check           执行核对并留档 {scope_ids, report_id, note}
+GET  /api/funding/slips?open_only=true          拨付差错待核联列表（资金复核入口）
+GET  /api/funding/slips/{slip_id}               待核详情（原原因/更正/轨迹/历次观察）
+POST /api/funding/slips/{slip_id}/corrections    提交更正 {correction_no, amount, credential}（同号去重）
+POST /api/funding/corrections                   直接按资金单提交更正 {funding_id, ...}
+POST /api/funding/corrections/{id}/approve      核准更正
+POST /api/funding/corrections/{id}/reject       驳回更正
+POST /api/funding/volumes/preview               分卷签发预检 {scope_ids, title}
+POST /api/funding/volumes                      编制并签发分卷（固定取数版本）
+GET  /api/funding/volumes                      分卷列表
+GET  /api/funding/volumes/{id}                 分卷详情（覆盖凭证/排除坏项）
+```
+
+前端页面与入口：
+
+- 年度报告列表每行「汇总核对」→ `/report/:reportId/funding`（报告资金汇总页，
+  含可核合计、待核联卡片、旧核对版本、发布采用依据、重送/发布按钮）；
+- 待核联卡片「进入待核详情页」→ `/funding/pending/:slipId`（原待核原因、提交同号更正、
+  核准、重送核对、处理轨迹）；
+- 侧边栏「拨付复核与分卷」或资金使用页头部按钮 → `/funding-review`
+  （待核队列、更正核准、本期整卷待补清单、分卷预检与部分签发）。
+
+回归测试：`backend/tests/test_funding_reconcile.py` 用「十二万元坏凭证 + 0.01 万元独立凭证」
+完整复现并校验：接口不再报错、首次有效合计 0.01、同号更正只记一次、未核准前可签 0.01 部分分卷、
+坏项始终留待核、核准重送后最终 12.02 且原原因与旧合计保留、发布凭据可查。
+

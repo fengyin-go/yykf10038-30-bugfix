@@ -29,3 +29,5 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 领域动作附带的结构化参数（如提交更正时的更正金额/同号编号、分卷范围等）
+    values: dict[str, Any] = Field(default_factory=dict)
